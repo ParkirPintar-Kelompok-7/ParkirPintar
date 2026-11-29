@@ -1,9 +1,6 @@
 services:
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: parkirpintar:local
+    image: fdhil17/parkirpintar:latest
     ports:
       - "8000:8000"
     environment:
