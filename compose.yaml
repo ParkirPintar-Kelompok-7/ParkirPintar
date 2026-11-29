@@ -1,6 +1,16 @@
 services:
   app:
     image: fdhil17/parkirpintar:latest
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - 'exit(@file_get_contents("http://127.0.0.1:8000/health") === false ? 1 : 0);'
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
     ports:
       - "8000:8000"
     environment:
