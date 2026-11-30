@@ -281,7 +281,7 @@ Tahap Test berfungsi sebagai Quality Gate. Apabila automated testing gagal, Jenk
 
 Diagram berikut menggambarkan proses CI/CD dari trigger GitHub atau Build Now hingga deployment aplikasi, termasuk mekanisme Quality Gate ketika pengujian gagal.
 
-![UML Activity Diagram CI/CD ParkirPintar](docs/CI_CD_ACTIVITY.png)
+![UML Activity Diagram CI/CD ParkirPintar](docs/CI_CD_ACTIVITY.png?v=20261130)
 
 File diagram yang dapat diedit:
 
