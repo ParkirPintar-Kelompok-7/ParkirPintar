@@ -242,44 +242,61 @@ Kalau muncul conflict, buka file yang ditandai di VS Code, pilih versi yang bena
 
 ---
 
+
 ## Quality Assurance dan CI/CD Pipeline
 
 ### Automated Testing
 
-ParkirPintar menggunakan PHPUnit untuk menjalankan unit test dan feature test secara otomatis. Pengujian menggunakan database SQLite in-memory agar tidak mengganggu database MySQL aplikasi.
+ParkirPintar menggunakan PHPUnit untuk menjalankan unit test dan feature test secara otomatis. Pengujian menggunakan SQLite in-memory sehingga tidak mengganggu database MySQL yang digunakan oleh aplikasi.
 
-Pengujian lokal dapat dijalankan dengan perintah `php artisan test`.
+Pengujian secara lokal dapat dijalankan dengan perintah:
 
-Pada Jenkins, automated testing dijalankan di dalam container Docker. Hasil pengujian disimpan dalam format JUnit XML dan dipublikasikan melalui Jenkins Test Result.
+```bash
+php artisan test
+```
+
+Pada Jenkins, pengujian dijalankan melalui Docker menggunakan konfigurasi `ci/Dockerfile.test`. Hasil pengujian disimpan dalam format JUnit XML pada `test-results/junit.xml` dan dipublikasikan melalui Jenkins Test Result.
+
+Pada pengujian terbaru, sebanyak **71 tests dan 185 assertions berhasil dijalankan tanpa kegagalan**.
 
 ### Pengujian Tambahan QA Engineer
 
 QA Engineer menambahkan tiga skenario pengujian pada file `tests/Feature/QABusinessFlowTest.php`, yaitu:
 
-1. Menolak check-in dengan plat nomor yang masih ACTIVE di area parkir lain dengan HTTP 409.
+1. Menolak check-in dengan plat nomor yang masih berstatus ACTIVE di area parkir lain dengan HTTP 409.
 2. Memastikan motor yang parkir tepat 15 menit tidak dikenakan biaya.
 3. Memastikan motor yang parkir selama 15 menit 1 detik dikenakan biaya Rp2.000.
 
 Pengujian tambahan tersebut telah digabungkan melalui Pull Request #11 ke branch `main`.
 
+Selain pengujian fungsional, QA Engineer melakukan simulasi kegagalan untuk membuktikan bahwa Jenkins dapat menghentikan proses deployment ketika automated testing tidak berhasil.
+
 ### Tahapan CI/CD Jenkins
 
-Pipeline Jenkins ParkirPintar terdiri dari enam tahap:
+Pipeline CI/CD ParkirPintar menggunakan Jenkins yang dijalankan sebagai Windows Service dan terintegrasi dengan Docker Desktop.
+
+Pipeline menggunakan `Jenkinsfile` pada root repository dan dijalankan secara otomatis melalui GitHub Webhook setelah perubahan kode digabungkan ke branch `main`.
+
+Pipeline terdiri dari enam tahap:
 
 | Tahap | Keterangan |
 |---|---|
-| Checkout | Mengambil source code dari GitHub |
-| Test | Menjalankan PHPUnit dan membuat laporan JUnit XML |
+| Checkout | Mengambil source code terbaru dari GitHub |
+| Test | Menjalankan PHPUnit dalam Docker dan menghasilkan JUnit XML |
 | Build Image | Membangun Docker image aplikasi |
-| Push Image | Mengunggah image ke Docker Hub |
-| Deploy | Menjalankan aplikasi menggunakan Docker Compose |
-| Smoke Test | Memeriksa endpoint `/health` dengan HTTP 200 |
+| Push Image | Mengunggah image ke Docker Hub dengan tag nomor build dan `latest` |
+| Deploy | Menjalankan aplikasi menggunakan `compose.deploy.yaml` |
+| Smoke Test | Memeriksa endpoint `/health` dan memastikan HTTP 200 |
 
-Tahap Test berfungsi sebagai Quality Gate. Apabila automated testing gagal, Jenkins menghentikan pipeline sehingga proses build dan deployment tidak dilanjutkan.
+Tahap Test berfungsi sebagai **Quality Gate**. Jika pengujian gagal, Jenkins menghentikan pipeline sehingga tahap Build Image, Push Image, Deploy, dan Smoke Test tidak dilanjutkan.
+
+Pipeline juga menggunakan Jenkins Credentials untuk menyimpan akses Docker Hub dan konfigurasi environment deployment. Informasi rahasia tidak ditulis secara langsung dalam Jenkinsfile.
 
 ### UML Activity Diagram CI/CD
 
-Diagram berikut menggambarkan proses CI/CD dari trigger GitHub atau Build Now hingga deployment aplikasi, termasuk mekanisme Quality Gate ketika pengujian gagal.
+Diagram berikut menggambarkan alur CI/CD mulai dari perubahan kode di GitHub, proses webhook, pengujian otomatis, pembangunan Docker image, deployment, hingga Smoke Test.
+
+Diagram juga menunjukkan proses Quality Gate yang menghentikan pipeline ketika pengujian gagal.
 
 ![UML Activity Diagram CI/CD ParkirPintar](docs/CI_CD_ACTIVITY.png)
 
@@ -293,56 +310,151 @@ Dokumentasi alur pipeline:
 
 ### Demonstrasi Quality Gate FAILED dan SUCCESS
 
-Pengujian Quality Gate dilakukan melalui simulasi satu PHPUnit test yang sengaja gagal menggunakan fitur Jenkins Replay, kemudian dilanjutkan dengan eksekusi pipeline normal.
+Pengujian Quality Gate dilakukan untuk memastikan bahwa kode yang gagal dalam automated testing tidak dapat dilanjutkan ke tahap deployment.
 
-| Build | Hasil | Tests | Assertions | Failures |
-|---|---|---:|---:|---:|
-| #19 | FAILURE | 72 | 186 | 1 |
-| #20 | SUCCESS | 71 | 185 | 0 |
+Simulasi terbaru dilakukan melalui perubahan kode yang dikirim menggunakan Pull Request ke repository GitHub. Pengujian ini menghasilkan kondisi pipeline gagal dan berhasil sebagai berikut:
 
-#### Jenkins Build #19 — FAILURE
+| Build | Hasil | Tests | Assertions | Failures | Keterangan |
+|---|---|---:|---:|---:|---|
+| #26 | FAILURE | - | - | - | Kesalahan sintaks pada file test simulasi |
+| #27 | FAILURE | 72 | 186 | 1 | Assertion sengaja dibuat gagal |
+| #28 | SUCCESS | 71 | 185 | 0 | Pengujian kembali berhasil |
+| #29 | SUCCESS | 71 | 185 | 0 | Deployment berhasil dengan healthcheck aplikasi |
 
-Build #19 merupakan simulasi menggunakan Jenkins Replay dari Build #17. Satu test sementara bernama `QualityGateDemoTest.php` dibuat di dalam container pengujian dengan assertion `assertTrue(false)`.
+#### Jenkins Build #26 — Kegagalan Sintaks
 
-Hasil PHPUnit menunjukkan 72 tests, 186 assertions, dan 1 failure.
+Pengujian awal dilakukan dengan menambahkan file `QualityGateSimulationTest.php` melalui Pull Request #16.
 
-Jenkins menghentikan pipeline pada tahap Test. Tahap Build Image, Push Image, Deploy, dan Smoke Test tidak dijalankan.
+Pada proses tersebut, pipeline mengalami kegagalan akibat kesalahan sintaks PHP pada file test simulasi.
 
-Laporan JUnit XML tetap berhasil direkam. Simulasi ini tidak mengubah source code maupun Jenkinsfile asli di GitHub.
+Kesalahan kemudian diperbaiki melalui Pull Request #17 agar pengujian dapat dijalankan dan kegagalan assertion dapat diuji dengan benar.
 
-#### Jenkins Build #20 — SUCCESS
+#### Jenkins Build #27 — Quality Gate FAILURE
 
-Build #20 dijalankan menggunakan Build Now dengan Jenkinsfile asli dari branch `devops/jenkinsfile`.
+Setelah perbaikan sintaks digabungkan, Jenkins menjalankan pengujian ulang melalui Build #27.
 
-Seluruh 71 automated test berhasil dengan 185 assertions dan tanpa kegagalan.
+File `tests/Feature/QualityGateSimulationTest.php` berisi assertion yang sengaja dibuat gagal menggunakan kode:
 
-Docker image berhasil dibuat dan diunggah ke Docker Hub menggunakan tag `fdhil17/parkirpintar:20` dan `fdhil17/parkirpintar:latest`.
+```php
+$this->assertSame(
+    1,
+    2,
+    'Simulasi QA: assertion sengaja dibuat gagal'
+);
+```
 
-Deployment Docker Compose berhasil menjalankan aplikasi dan database MySQL 8.4 dengan status healthy.
+Pengujian menghasilkan **72 tests, 186 assertions, dan 1 failure**.
 
-Endpoint `/health` memberikan HTTP 200 dengan respons:
+Kegagalan terjadi pada tahap Test karena nilai aktual tidak sesuai dengan nilai yang diharapkan.
 
-`{"status":"ok","database":"up"}`
+Jenkins menghentikan pipeline sehingga tahap Build Image, Push Image, Deploy, dan Smoke Test tidak dijalankan.
 
-Seluruh tahap Jenkins berhasil dijalankan dengan status akhir SUCCESS.
+Hasil ini membuktikan bahwa Quality Gate mampu mencegah kode yang gagal pengujian untuk masuk ke proses deployment.
 
-### Hasil Pengujian Quality Gate
+#### Jenkins Build #28 — Quality Gate SUCCESS
 
-Perbandingan Build #19 dan Build #20 membuktikan bahwa Quality Gate dapat menghentikan proses deployment ketika automated testing gagal dan mengizinkan deployment ketika seluruh pengujian berhasil.
+Setelah kegagalan berhasil dibuktikan, QA Engineer membuat Pull Request #18 untuk menghapus file test sementara yang sengaja dibuat gagal.
 
-Hasil ini digunakan sebagai bukti implementasi QA dan CI/CD pada Tugas Besar Komputasi Awan Kelompok 7.
+Setelah Pull Request digabungkan ke branch `main`, GitHub Webhook memicu Jenkins untuk menjalankan pipeline kembali.
 
-### Verifikasi Pipeline dari Branch Main
+Build #28 menghasilkan **71 tests dan 185 assertions tanpa kegagalan**.
 
-Pada 28 November 2026, Jenkins Build #22 berhasil dijalankan menggunakan
-commit 6b82c6e dari branch `main` setelah PR #13 di-merge.
+Seluruh tahap pipeline berhasil dijalankan sampai Smoke Test dan menunjukkan status akhir SUCCESS.
 
-Hasil pengujian menunjukkan 71 tests dan 185 assertions berhasil.
-Docker image dipublikasikan dengan tag `fdhil17/parkirpintar:22`
-dan `fdhil17/parkirpintar:latest`.
+Docker image berhasil dibuat, dikirim ke Docker Hub, dan digunakan untuk menjalankan aplikasi melalui Docker Compose.
 
-Deployment berhasil menggunakan Docker Compose, sedangkan Smoke Test
-mengembalikan HTTP 200 dengan status database `up`.
+Perbandingan Build #27 dan Build #28 membuktikan bahwa pipeline dapat menghentikan deployment ketika pengujian gagal dan kembali melakukan deployment setelah pengujian berhasil.
 
-Build #22 dijalankan secara manual untuk memverifikasi integrasi
-Jenkinsfile pada branch `main`.
+### Verifikasi Deployment Terbaru — Jenkins Build #29
+
+Setelah Quality Gate berhasil diuji, dilakukan penyempurnaan konfigurasi Docker Compose dengan menambahkan healthcheck pada container aplikasi.
+
+Perubahan tersebut dilakukan melalui Pull Request #19 dan digabungkan ke branch `main`.
+
+Healthcheck aplikasi menggunakan endpoint `/health` untuk memeriksa apakah layanan Laravel dapat diakses.
+
+Setelah perubahan digabungkan, Jenkins menjalankan Build #29 dengan hasil sebagai berikut:
+
+| Komponen | Hasil |
+|---|---|
+| Status pipeline | SUCCESS |
+| Automated testing | 71 tests, 185 assertions |
+| Checkout | SUCCESS |
+| Test | SUCCESS |
+| Build Image | SUCCESS |
+| Push Image | SUCCESS |
+| Deploy | SUCCESS |
+| Smoke Test | SUCCESS |
+| Docker image | `fdhil17/parkirpintar:29` |
+| Tag tambahan | `fdhil17/parkirpintar:latest` |
+| Container aplikasi | Healthy |
+| Container MySQL | Healthy |
+| Endpoint `/health` | HTTP 200 |
+
+Aplikasi dijalankan melalui Docker Compose dengan dua container utama, yaitu aplikasi Laravel dan database MySQL 8.4.
+
+Hasil pemeriksaan endpoint `/health` menunjukkan:
+
+```json
+{
+  "status": "ok",
+  "database": "up"
+}
+```
+
+Hasil tersebut menunjukkan bahwa aplikasi berhasil berjalan dan terhubung dengan database.
+
+Website ParkirPintar dapat diakses melalui:
+
+**http://localhost:8000**
+
+### Publikasi JUnit Test Result Trend
+
+Sebagai pemenuhan tantangan khusus studi kasus K07, ParkirPintar menghasilkan laporan pengujian dalam format JUnit XML.
+
+Hasil pengujian disimpan pada `test-results/junit.xml` dan dipublikasikan menggunakan langkah `junit` di dalam blok `post` pada Jenkinsfile.
+
+Dengan mekanisme ini, Jenkins dapat menampilkan hasil pengujian beserta grafik Test Result Trend dari beberapa build.
+
+Riwayat Build #27, #28, dan #29 digunakan sebagai bukti pengujian pipeline serta pemulihan setelah kegagalan.
+
+### Akses Jenkins dan Website untuk Demonstrasi
+
+Pada implementasi ParkirPintar, Jenkins dijalankan sebagai Windows Service dan terhubung dengan Docker Desktop. Konfigurasi ini mengikuti Opsi B pada Modul Praktikum Jenkins.
+
+Alamat akses lokal:
+
+| Layanan | Alamat |
+|---|---|
+| Jenkins | http://localhost:8080 |
+| Website ParkirPintar | http://localhost:8000 |
+| Health Check | http://localhost:8000/health |
+
+Jenkins juga dapat diakses melalui Ngrok selama layanan Jenkins dan tunnel Ngrok dijalankan.
+
+Alamat Ngrok Jenkins:
+
+https://repeater-savings-heroics.ngrok-free.dev
+
+Akses Jenkins tetap menggunakan autentikasi akun. Kredensial akun khusus dosen disampaikan melalui laporan pengumpulan dan tidak dicantumkan dalam repository publik.
+
+### Riwayat Pull Request Pengujian Terbaru
+
+Berikut Pull Request yang berkaitan dengan demonstrasi Quality Gate dan penyempurnaan deployment:
+
+| PR | Keterangan |
+|---|---|
+| [#16](https://github.com/ParkirPintar-Kelompok-7/ParkirPintar/pull/16) | Menambahkan test simulasi Quality Gate |
+| [#17](https://github.com/ParkirPintar-Kelompok-7/ParkirPintar/pull/17) | Memperbaiki kesalahan sintaks PHP pada test |
+| [#18](https://github.com/ParkirPintar-Kelompok-7/ParkirPintar/pull/18) | Mengembalikan kondisi pengujian agar seluruh test berhasil |
+| [#19](https://github.com/ParkirPintar-Kelompok-7/ParkirPintar/pull/19) | Menambahkan healthcheck aplikasi pada Docker Compose |
+
+### Hasil Akhir Implementasi CI/CD
+
+Berdasarkan pengujian terbaru, pipeline Jenkins ParkirPintar telah berhasil menjalankan proses integrasi dan deployment secara otomatis melalui GitHub Webhook.
+
+Quality Gate terbukti menghentikan proses deployment pada Build #27 ketika pengujian gagal. Setelah perbaikan dilakukan, Build #28 kembali berhasil menjalankan seluruh pipeline.
+
+Penyempurnaan melalui Build #29 juga menunjukkan bahwa aplikasi dan database dapat berjalan dengan status healthy, serta endpoint `/health` mengembalikan HTTP 200.
+
+Dengan demikian, proses CI/CD ParkirPintar telah memenuhi kebutuhan pengujian otomatis, pembangunan Docker image, publikasi ke Docker Hub, deployment menggunakan Docker Compose, serta pelaporan JUnit Test Result Trend.
