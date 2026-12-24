@@ -83,7 +83,7 @@
     <header>
         <div class="header-top">
             <h1>ParkirPintar</h1>
-            <small>Pengelolaan parkir gedung perkantoran · v2.0</small>
+            <small>Pengelolaan parkir gedung perkantoran · v2.1</small>
         </div>
         <nav class="tabs" aria-label="Menu utama">
             <button type="button" class="tab" data-view="availability">Ketersediaan</button>
